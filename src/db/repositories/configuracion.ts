@@ -14,9 +14,9 @@ export async function getRecordatorioHorasAntes(): Promise<number> {
 
 /** Lo que se le dice a la clienta cuando el negocio atiende por orden de llegada (editable desde el panel). */
 export const MENSAJE_ORDEN_LLEGADA_POR_DEFECTO =
-  "Por la alta demanda de fin de año estamos atendiendo por orden de llegada: no hay horarios para separar. " +
-  "Te atendemos todos los días de 10:00 a. m. a 9:00 p. m. en Jr. Manuel Gonzales Prada 875, Los Olivos, en el " +
-  "orden en que llegues.";
+  "Reservas el día y te atendemos por orden de llegada: no hay horas fijas. Ven cuando puedas ese día, de " +
+  "10:00 a. m. a 9:00 p. m., a Jr. Manuel Gonzales Prada 875, Los Olivos. Si al llegar hay otro cliente, esperas " +
+  "tu turno.";
 
 export type ModoReserva = { ordenLlegada: boolean; mensaje: string };
 

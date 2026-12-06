@@ -12,7 +12,8 @@ import {
 import { getRecordatorioHorasAntes } from "../db/repositories/configuracion.js";
 
 /** "lunes 25 de agosto a las 3:00 p. m." en la zona horaria del negocio. */
-export function formatearFechaCita(inicioUtc: string): string {
+/** «sábado, 21 de diciembre a las 4:00 p. m.»; una reserva por orden de llegada no tiene hora: «…, por orden de llegada». */
+export function formatearFechaCita(inicioUtc: string, ordenLlegada = false): string {
   const fecha = new Date(inicioUtc);
   const dia = fecha.toLocaleDateString("es-PE", {
     timeZone: BUSINESS_TIMEZONE,
@@ -25,7 +26,7 @@ export function formatearFechaCita(inicioUtc: string): string {
     hour: "numeric",
     minute: "2-digit",
   });
-  return `${dia} a las ${hora}`;
+  return ordenLlegada ? `${dia}, por orden de llegada` : `${dia} a las ${hora}`;
 }
 
 function textoRecordatorio(nombre: string, servicio: string, cuando: string): string {
@@ -90,7 +91,7 @@ export async function enviarRecordatoriosPendientes(): Promise<void> {
         telefono: cita.clienteTelefono,
         nombre: cita.clienteNombre ?? "",
         servicio: cita.servicioNombre,
-        cuando: formatearFechaCita(cita.inicioUtc),
+        cuando: formatearFechaCita(cita.inicioUtc, cita.ordenLlegada),
       });
       await marcarEnviada(notificacion.id);
       logger.info({ citaId: cita.citaId }, "Recordatorio de cita enviado");

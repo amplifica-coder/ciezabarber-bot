@@ -10,7 +10,7 @@ import { consultarDisponibilidadReal } from "../lib/disponibilidadService.js";
 import { getServiceById } from "../db/repositories/services.js";
 import { getModoReserva } from "../db/repositories/configuracion.js";
 import { findOrCreateByPhone } from "../db/repositories/clientes.js";
-import { crearCitasConsecutivas, getReservaPorToken } from "../db/repositories/citas.js";
+import { crearCitasConsecutivas, getReservaPorToken, aperturaDelDia } from "../db/repositories/citas.js";
 import { procesarComprobante, MIMES_ACEPTADOS } from "../lib/comprobanteService.js";
 import { formatearMonto } from "../lib/deposito.js";
 import { timeStringToUtcDate } from "../lib/availability.js";
@@ -37,7 +37,8 @@ const disponibilidadQuerySchema = z.object({
 const reservaBodySchema = z.object({
   servicio_ids: z.array(z.string()).min(1).max(10),
   fecha: z.string().regex(FECHA_REGEX),
-  hora: z.string().regex(HORA_REGEX),
+  // Sin hora cuando se atiende por orden de llegada (se reserva el día).
+  hora: z.string().regex(HORA_REGEX).optional(),
   nombre: z.string().trim().min(2),
   telefono: z.string().trim().min(6),
   primera_visita: z.boolean().nullable().optional(),
@@ -103,16 +104,24 @@ export async function publicRoutes(app: FastifyInstance) {
       return reply.status(429).send({ error: "demasiadas_solicitudes" });
     }
 
-    // Campaña: no se separa hora. Esto es lo que de verdad lo impide; el aviso del modal es solo cortesía.
-    const modo = await getModoReserva();
-    if (modo.ordenLlegada) return reply.status(409).send({ error: "orden_de_llegada", mensaje: modo.mensaje });
-
     const parsed = reservaBodySchema.safeParse(request.body);
     if (!parsed.success) return reply.status(400).send({ error: "invalid_body", detail: parsed.error.issues });
     const body = parsed.data;
 
+    // Con «orden de llegada» encendido se reserva el DÍA: la hora que mande el navegador (si manda) se ignora. Lo decide
+    // el servidor, no el modal: así una página vieja abierta no puede separar una hora.
+    const modo = await getModoReserva();
+    let inicioUtc: Date;
+    if (modo.ordenLlegada) {
+      const apertura = await aperturaDelDia(body.fecha, body.barbero ?? null);
+      if (!apertura.ok) return reply.status(409).send({ error: apertura.reason });
+      inicioUtc = apertura.inicioUtc;
+    } else {
+      if (!body.hora) return reply.status(400).send({ error: "invalid_body", detail: "Falta la hora" });
+      inicioUtc = timeStringToUtcDate(body.fecha, body.hora, BUSINESS_TIMEZONE);
+    }
+
     const cliente = await findOrCreateByPhone(body.telefono, body.nombre);
-    const inicioUtc = timeStringToUtcDate(body.fecha, body.hora, BUSINESS_TIMEZONE);
 
     // primera_visita no tiene columna propia en citas (bookings sí la tenía)
     // — se conserva igual como contexto legible para el staff, en vez de
@@ -131,6 +140,7 @@ export async function publicRoutes(app: FastifyInstance) {
       creadaPor: "humano",
       ...(notas ? { notas } : {}),
       ...(body.barbero ? { barbero: body.barbero } : {}),
+      ...(modo.ordenLlegada ? { ordenLlegada: true } : {}),
     });
 
     if (!resultado.ok) {
@@ -163,6 +173,7 @@ export async function publicRoutes(app: FastifyInstance) {
 
     return reply.status(201).send({
       reserva_id: resultado.reservaId,
+      orden_llegada: modo.ordenLlegada,
       citas: resultado.citas.map((c) => ({ id: c.id, servicio_id: c.servicio_id, inicio_utc: c.inicio_utc, fin_utc: c.fin_utc })),
       // Sin adelanto calculable la reserva queda confirmada de una y el
       // navegador no muestra el paso de pago.

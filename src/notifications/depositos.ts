@@ -67,7 +67,7 @@ export async function barrerDepositosPendientes(): Promise<void> {
         textoRecordatorioAdelanto({
           adelanto: reserva.depositoEsperado,
           servicio: reserva.servicios,
-          cuando: formatearFechaCita(reserva.inicioUtc),
+          cuando: formatearFechaCita(reserva.inicioUtc, reserva.ordenLlegada),
         }),
       );
       logger.info({ reservaId: reserva.reservaId }, "Aviso de adelanto pendiente enviado");
@@ -86,7 +86,7 @@ export async function barrerDepositosPendientes(): Promise<void> {
       logger.info({ reservaId: reserva.reservaId, citas: expiradas.length }, "Cita liberada por falta de adelanto");
       await avisar(
         reserva,
-        textoAdelantoExpirado({ servicio: reserva.servicios, cuando: formatearFechaCita(reserva.inicioUtc) }),
+        textoAdelantoExpirado({ servicio: reserva.servicios, cuando: formatearFechaCita(reserva.inicioUtc, reserva.ordenLlegada) }),
       );
     } catch (err) {
       logger.error({ err, reservaId: reserva.reservaId }, "No se pudo liberar la cita sin adelanto");

@@ -5,7 +5,7 @@ import { getBloqueosEnRango } from "./bloqueos.js";
 import { getServiceById } from "./services.js";
 import { getClienteById } from "./clientes.js";
 import { createCalendarEvent, deleteCalendarEvent } from "../../calendar/google.js";
-import { isSlotAvailable, type ExistingCita } from "../../lib/availability.js";
+import { isSlotAvailable, timeStringToUtcDate, type ExistingCita } from "../../lib/availability.js";
 import { AppError } from "../../lib/errors.js";
 import { calcularAdelanto, type ServicioConPrecio } from "../../lib/deposito.js";
 import {
@@ -35,6 +35,8 @@ export const ESTADOS_QUE_OCUPAN: CitaEstado[] = ["pendiente_pago", "confirmada",
 
 export type Cita = {
   id: string;
+  /** Reserva por día, por orden de llegada (0035). Falta antes de la migración. */
+  orden_llegada?: boolean;
   cliente_id: string;
   servicio_id: string;
   inicio_utc: string;
@@ -86,7 +88,14 @@ export async function crearCita(params: {
   /** Agrupa varias citas consecutivas como una sola reserva (un adelanto, un comprobante). */
   reservaId?: string;
   uploadToken?: string;
+  /**
+   * Reserva por día, por orden de llegada (0035): no ocupa una hora de la silla. `inicioUtc` es la apertura del día
+   * (ver aperturaDelDia, que ya validó el día); no se revisa disponibilidad ni se asigna un barbero libre.
+   */
+  ordenLlegada?: boolean;
 }): Promise<CrearCitaResult> {
+  if (params.ordenLlegada) return insertarCita(params, params.barbero ?? null);
+
   const desdeRango = new Date(params.inicioUtc.getTime() - 24 * 60 * 60_000);
   const hastaRango = new Date(params.finUtc.getTime() + 24 * 60 * 60_000);
 
@@ -123,6 +132,11 @@ export async function crearCita(params: {
     return { ok: false, reason: check.reason === "solapamiento" ? "conflicto_horario" : "fuera_de_politica" };
   }
 
+  return insertarCita(params, barberoAsignado);
+}
+
+/** El INSERT de una cita ya validada (o por orden de llegada), con su evento de Calendar y el aviso al dueño. */
+async function insertarCita(params: Parameters<typeof crearCita>[0], barbero: string | null): Promise<CrearCitaResult> {
   const enStandBy = params.depositoEsperado != null;
 
   const { data, error } = await supabase
@@ -134,7 +148,7 @@ export async function crearCita(params: {
       fin_utc: params.finUtc.toISOString(),
       creada_por: params.creadaPor ?? "bot",
       notas: params.notas ?? null,
-      barbero: barberoAsignado,
+      barbero: barbero,
       estado: enStandBy ? "pendiente_pago" : "confirmada",
       deposito_esperado: params.depositoEsperado ?? null,
       // El reloj arranca acá y no cuando el agente redacta el mensaje: es
@@ -143,6 +157,7 @@ export async function crearCita(params: {
       deposito_solicitado_at: enStandBy ? new Date().toISOString() : null,
       ...(params.reservaId ? { reserva_id: params.reservaId } : {}),
       ...(params.uploadToken ? { upload_token: params.uploadToken } : {}),
+      ...(params.ordenLlegada ? { orden_llegada: true } : {}),
     })
     .select("*")
     .single();
@@ -152,6 +167,9 @@ export async function crearCita(params: {
     // horario entre nuestro chequeo de arriba y este INSERT.
     if (error.code === "23P01") {
       return { ok: false, reason: "conflicto_horario" };
+    }
+    if (params.ordenLlegada && (error.code === "42703" || error.code === "PGRST204")) {
+      throw new AppError("Falta correr la migración 0035 (reservas por orden de llegada).", "falta_migracion_0035", 503);
     }
     throw error;
   }
@@ -301,7 +319,7 @@ export async function avisarComprobanteEnRevision(reservaId: string, razon: stri
   try {
     const { data, error } = await supabase
       .from("citas")
-      .select("inicio_utc, deposito_esperado, clientes!inner(nombre, telefono), services!inner(name)")
+      .select("*, clientes!inner(nombre, telefono), services!inner(name)")
       .eq("reserva_id", reservaId)
       .order("inicio_utc")
       .limit(1)
@@ -310,6 +328,7 @@ export async function avisarComprobanteEnRevision(reservaId: string, razon: stri
 
     const fila = data as unknown as {
       inicio_utc: string;
+      orden_llegada?: boolean;
       deposito_esperado: number | null;
       clientes: { nombre: string | null; telefono: string };
       services: { name: string };
@@ -319,7 +338,7 @@ export async function avisarComprobanteEnRevision(reservaId: string, razon: stri
     const lineas = [
       "⚠️ Pago por revisar",
       `${nombre} · ${fila.clientes.telefono}`,
-      `${fila.services.name} — ${formatearFechaCita(fila.inicio_utc)}`,
+      `${fila.services.name} — ${formatearFechaCita(fila.inicio_utc, fila.orden_llegada === true)}`,
       fila.deposito_esperado != null ? `Esperábamos S/ ${fila.deposito_esperado}` : "",
       `No se pudo validar solo: ${razon}`,
       "",
@@ -358,7 +377,7 @@ export async function avisarDuenoNuevaCita(citas: Cita[]): Promise<void> {
 
     const nombreCliente = cliente.nombre?.trim() || cliente.telefono;
     const listaServicios = servicios.map((s) => s?.name ?? "Servicio").join(" + ");
-    const cuando = formatearFechaCita(primera.inicio_utc);
+    const cuando = formatearFechaCita(primera.inicio_utc, primera.orden_llegada === true);
 
     const lineas = [
       "📅 Nueva cita agendada",
@@ -417,7 +436,8 @@ async function sincronizarEventoCalendar(cita: Cita): Promise<void> {
   if (!servicio || !cliente) return;
 
   const eventId = await createCalendarEvent({
-    servicioNombre: servicio.name,
+    // Sin hora fija: en el calendario se ve igual en la apertura del día, con la aclaración en el título.
+    servicioNombre: cita.orden_llegada ? `${servicio.name} (por orden de llegada)` : servicio.name,
     clienteNombre: cliente.nombre,
     clienteTelefono: cliente.telefono,
     clienteEmail: cliente.email,
@@ -594,6 +614,8 @@ export type ReservaEnStandBy = {
   servicios: string;
   /** La hora de la primera cita del grupo. */
   inicioUtc: string;
+  /** Reserva por orden de llegada: se dice el día, sin hora. */
+  ordenLlegada: boolean;
   /** Suma de los adelantos del grupo. null solo en filas inconsistentes. */
   depositoEsperado: number | null;
   googleEventIds: string[];
@@ -603,6 +625,7 @@ export type FilaStandBy = {
   reserva_id: string;
   cliente_id: string;
   inicio_utc: string;
+  orden_llegada?: boolean;
   google_event_id: string | null;
   deposito_esperado: number | null;
   clientes: { nombre: string | null; telefono: string };
@@ -636,6 +659,7 @@ export function agruparStandBy(filas: FilaStandBy[]): ReservaEnStandBy[] {
       clienteNombre: primera.clientes.nombre,
       servicios: ordenadas.map((f) => f.services.name).join(" + "),
       inicioUtc: primera.inicio_utc,
+      ordenLlegada: primera.orden_llegada === true,
       depositoEsperado: total,
       googleEventIds: ordenadas.map((f) => f.google_event_id).filter((id): id is string => id != null),
     };
@@ -654,8 +678,8 @@ async function listarStandByVencidas(minutos: number, soloSinAviso: boolean): Pr
   let query = supabase
     .from("citas")
     .select(
-      "reserva_id, cliente_id, inicio_utc, google_event_id, deposito_esperado, " +
-        "clientes!inner(nombre, telefono), services!inner(name, price, deposit_amount)",
+      // «*»: funciona con o sin la columna orden_llegada (0035).
+      "*, clientes!inner(nombre, telefono), services!inner(name, price, deposit_amount)",
     )
     .eq("estado", "pendiente_pago")
     .neq("comprobante_estado", "confirmado")
@@ -758,6 +782,8 @@ export async function crearCitasConsecutivas(params: {
   creadaPor: "bot" | "humano";
   notas?: string;
   barbero?: string;
+  /** Reserva por día, por orden de llegada: `inicioUtc` es la apertura del día (aperturaDelDia). */
+  ordenLlegada?: boolean;
 }): Promise<CrearCitasConsecutivasResult> {
   const citasCreadas: Cita[] = [];
   let cursor = params.inicioUtc;
@@ -794,6 +820,7 @@ export async function crearCitasConsecutivas(params: {
       uploadToken,
       ...(params.notas ? { notas: params.notas } : {}),
       ...(params.barbero ? { barbero: params.barbero } : {}),
+      ...(params.ordenLlegada ? { ordenLlegada: true } : {}),
     });
 
     if (!resultado.ok) {
@@ -826,12 +853,15 @@ export async function crearCitasConsecutivas(params: {
 async function listarCitasEnRango(desdeUtc: Date, hastaUtc: Date): Promise<ExistingCita[]> {
   const { data, error } = await supabase
     .from("citas")
-    .select("inicio_utc,fin_utc,barbero")
+    .select("*")
     .in("estado", ESTADOS_QUE_OCUPAN)
     .lt("inicio_utc", hastaUtc.toISOString())
     .gt("fin_utc", desdeUtc.toISOString());
   if (error) throw error;
-  return (data ?? []).map((row) => ({
+  return (data ?? [])
+    // Una reserva «por orden de llegada» no ocupa ninguna hora de la silla.
+    .filter((row) => (row as { orden_llegada?: boolean }).orden_llegada !== true)
+    .map((row) => ({
     inicioUtc: new Date(row.inicio_utc as string),
     finUtc: new Date(row.fin_utc as string),
     barbero: row.barbero as string | null,
@@ -1067,4 +1097,28 @@ export async function reagendarCita(params: {
   }
 
   return created;
+}
+
+
+/**
+ * Reserva por orden de llegada: valida el día y devuelve su hora de apertura (Lima), que es el `inicioUtc` con que se
+ * guarda la cita. El día tiene que estar abierto, no ser el descanso del barbero elegido, no ser pasado y, si es hoy,
+ * no haber cerrado ya.
+ */
+export async function aperturaDelDia(
+  fecha: string,
+  barbero: string | null,
+  ahora = new Date(),
+): Promise<{ ok: true; inicioUtc: Date; cierreUtc: Date } | { ok: false; reason: "fuera_de_politica" | "descanso" }> {
+  const diaSemana = new Date(`${fecha}T12:00:00Z`).getUTCDay();
+  if (barbero && BARBERO_DESCANSO_DIA[barbero as Barbero] === diaSemana) return { ok: false, reason: "descanso" };
+  const bloques = (await getBusinessHours()).filter((b) => b.weekday === diaSemana);
+  if (bloques.length === 0) return { ok: false, reason: "fuera_de_politica" };
+  const abre = bloques.map((b) => b.opensAt).sort()[0]!;
+  const cierra = bloques.map((b) => b.closesAt).sort().at(-1)!;
+  const inicioUtc = timeStringToUtcDate(fecha, abre, BUSINESS_TIMEZONE);
+  const cierreUtc = timeStringToUtcDate(fecha, cierra, BUSINESS_TIMEZONE);
+  // Se puede reservar hoy mismo mientras falte al menos una hora para cerrar.
+  if (cierreUtc.getTime() - ahora.getTime() < 60 * 60_000) return { ok: false, reason: "fuera_de_politica" };
+  return { ok: true, inicioUtc, cierreUtc };
 }

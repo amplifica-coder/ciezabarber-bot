@@ -80,6 +80,7 @@ export async function listarCitasSinRecordatorio(horasAntes: number): Promise<
     clienteTelefono: string;
     servicioNombre: string;
     inicioUtc: string;
+    ordenLlegada: boolean;
   }[]
 > {
   const ahora = new Date();
@@ -87,7 +88,8 @@ export async function listarCitasSinRecordatorio(horasAntes: number): Promise<
 
   const { data, error } = await supabase
     .from("citas")
-    .select("id, cliente_id, inicio_utc, clientes!inner(nombre, telefono), services!inner(name)")
+    // «*» y no la lista de columnas: funciona con o sin la columna orden_llegada (0035).
+    .select("*, clientes!inner(nombre, telefono), services!inner(name)")
     .eq("estado", "confirmada")
     .gte("inicio_utc", ahora.toISOString())
     .lte("inicio_utc", hasta.toISOString());
@@ -97,6 +99,7 @@ export async function listarCitasSinRecordatorio(horasAntes: number): Promise<
     id: string;
     cliente_id: string;
     inicio_utc: string;
+    orden_llegada?: boolean;
     clientes: { nombre: string | null; telefono: string };
     services: { name: string };
   }[];
@@ -123,5 +126,6 @@ export async function listarCitasSinRecordatorio(horasAntes: number): Promise<
       clienteTelefono: c.clientes.telefono,
       servicioNombre: c.services.name,
       inicioUtc: c.inicio_utc,
+      ordenLlegada: c.orden_llegada === true,
     }));
 }

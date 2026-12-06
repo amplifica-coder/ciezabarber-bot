@@ -51,13 +51,16 @@ export async function consultarDisponibilidadReal(params: {
     getBloqueosEnRango(desdeUtc, hastaUtc),
     supabase
       .from("citas")
-      .select("inicio_utc,fin_utc,barbero")
+      .select("*")
       .in("estado", ESTADOS_QUE_OCUPAN)
       .lt("inicio_utc", hastaUtc.toISOString())
       .gt("fin_utc", desdeUtc.toISOString())
       .then(({ data, error }) => {
         if (error) throw error;
-        return (data ?? []).map((r) => ({
+        return (data ?? [])
+          // Una reserva «por orden de llegada» no ocupa ninguna hora de la silla.
+          .filter((r) => (r as { orden_llegada?: boolean }).orden_llegada !== true)
+          .map((r) => ({
           inicioUtc: new Date(r.inicio_utc as string),
           finUtc: new Date(r.fin_utc as string),
           barbero: r.barbero as string | null,
@@ -108,13 +111,16 @@ export async function barberosLibresEnHorario(inicioUtc: Date, finUtc: Date): Pr
     getBloqueosEnRango(desde, hasta),
     supabase
       .from("citas")
-      .select("inicio_utc,fin_utc,barbero")
+      .select("*")
       .in("estado", ESTADOS_QUE_OCUPAN)
       .lt("inicio_utc", hasta.toISOString())
       .gt("fin_utc", desde.toISOString())
       .then(({ data, error }) => {
         if (error) throw error;
-        return (data ?? []).map((r) => ({
+        return (data ?? [])
+          // Una reserva «por orden de llegada» no ocupa ninguna hora de la silla.
+          .filter((r) => (r as { orden_llegada?: boolean }).orden_llegada !== true)
+          .map((r) => ({
           inicioUtc: new Date(r.inicio_utc as string),
           finUtc: new Date(r.fin_utc as string),
           barbero: r.barbero as string | null,

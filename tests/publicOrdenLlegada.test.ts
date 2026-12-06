@@ -16,9 +16,11 @@ vi.mock("../src/db/repositories/services.js", () => ({ getServiceById: async () 
 const clienteMock = vi.fn();
 vi.mock("../src/db/repositories/clientes.js", () => ({ findOrCreateByPhone: (...a: unknown[]) => clienteMock(...a) }));
 const crearMock = vi.fn();
+const aperturaMock = vi.fn();
 vi.mock("../src/db/repositories/citas.js", () => ({
   crearCitasConsecutivas: (...a: unknown[]) => crearMock(...a),
   getReservaPorToken: vi.fn(),
+  aperturaDelDia: (...a: unknown[]) => aperturaMock(...a),
 }));
 
 let ordenLlegada = true;
@@ -38,7 +40,7 @@ const reserva = { servicio_ids: ["corte"], fecha: "2030-01-01", hora: "11:00", n
 
 beforeEach(() => {
   ordenLlegada = true;
-  [dispMock, clienteMock, crearMock].forEach((m) => m.mockReset());
+  [dispMock, clienteMock, crearMock, aperturaMock].forEach((m) => m.mockReset());
 });
 
 describe("GET /public/modo", () => {
@@ -55,17 +57,38 @@ describe("GET /public/modo", () => {
   });
 });
 
-describe("POST /public/reservas en campaña", () => {
-  it("responde 409 orden_de_llegada y NO crea ni cliente ni cita", async () => {
-    const r = await (await app()).inject({ method: "POST", url: "/public/reservas", payload: reserva });
+describe("POST /public/reservas por orden de llegada", () => {
+  it("reserva el DÍA: sin hora, con la apertura del día y marcada por orden de llegada", async () => {
+    const apertura = new Date("2030-01-01T15:00:00Z");
+    aperturaMock.mockResolvedValue({ ok: true, inicioUtc: apertura, cierreUtc: new Date("2030-01-02T02:00:00Z") });
+    clienteMock.mockResolvedValue({ id: "cli1" });
+    crearMock.mockResolvedValue({ ok: true, citas: [{ id: "c1", servicio_id: "corte", inicio_utc: apertura.toISOString(), fin_utc: "", estado: "confirmada" }], reservaId: "r1", uploadToken: "t1", depositoTotal: null });
+    const { hora: _hora, ...sinHora } = reserva;
+    const r = await (await app()).inject({ method: "POST", url: "/public/reservas", payload: sinHora });
+    expect(r.statusCode).toBe(201);
+    expect(r.json().orden_llegada).toBe(true);
+    expect(crearMock).toHaveBeenCalledWith(expect.objectContaining({ inicioUtc: apertura, ordenLlegada: true }));
+  });
+  it("si el navegador manda una hora igual, se ignora (decide el servidor)", async () => {
+    const apertura = new Date("2030-01-01T15:00:00Z");
+    aperturaMock.mockResolvedValue({ ok: true, inicioUtc: apertura, cierreUtc: apertura });
+    clienteMock.mockResolvedValue({ id: "cli1" });
+    crearMock.mockResolvedValue({ ok: true, citas: [], reservaId: "r1", uploadToken: "t1", depositoTotal: null });
+    await (await app()).inject({ method: "POST", url: "/public/reservas", payload: reserva });
+    expect(crearMock).toHaveBeenCalledWith(expect.objectContaining({ inicioUtc: apertura }));
+  });
+  it("día cerrado o de descanso: 409 y no crea nada", async () => {
+    aperturaMock.mockResolvedValue({ ok: false, reason: "descanso" });
+    const r = await (await app()).inject({ method: "POST", url: "/public/reservas", payload: { ...reserva, barbero: "Nilton" } });
     expect(r.statusCode).toBe(409);
-    expect(r.json()).toEqual({ error: "orden_de_llegada", mensaje: "Atendemos por orden de llegada." });
-    expect(clienteMock).not.toHaveBeenCalled();
+    expect(r.json()).toEqual({ error: "descanso" });
     expect(crearMock).not.toHaveBeenCalled();
   });
-  it("sigue rechazando aunque el cuerpo venga mal formado (el modo manda antes que la validación)", async () => {
-    const r = await (await app()).inject({ method: "POST", url: "/public/reservas", payload: {} });
-    expect(r.statusCode).toBe(409);
+  it("apagado: sin hora es un error", async () => {
+    ordenLlegada = false;
+    const { hora: _hora, ...sinHora } = reserva;
+    const r = await (await app()).inject({ method: "POST", url: "/public/reservas", payload: sinHora });
+    expect(r.statusCode).toBe(400);
   });
 });
 

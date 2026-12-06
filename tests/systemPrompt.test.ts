@@ -197,15 +197,20 @@ describe("buildSystemPrompt", () => {
       expect(prompt).not.toContain("ORDEN DE LLEGADA");
     });
 
-    it("con el modo ENCENDIDO cambia por completo el flujo: no se ofrecen horas ni se pide Yape para separar", async () => {
+    it("con el modo ENCENDIDO se reserva el DÍA sin hora y el pago habla del día, no del horario", async () => {
       modoOrdenLlegada = true;
       try {
         const prompt = await buildSystemPrompt();
-        expect(prompt).toContain("ATENCIÓN POR ORDEN DE LLEGADA");
+        expect(prompt).toContain("RESERVAS POR ORDEN DE LLEGADA");
         expect(prompt).toContain("Atendemos por orden de llegada, sin hora.");
-        // Si el flujo de agendar siguiera en el prompt, el modelo seguiría ofreciendo horarios.
+        // Si el flujo de horarios siguiera en el prompt, el modelo seguiría ofreciendo horas.
         expect(prompt).not.toContain("FLUJO TÍPICO PARA AGENDAR");
-        expect(prompt).not.toContain("PAGO POR ADELANTADO");
+        expect(prompt).toContain("Llama a agendar_cita con la fecha y SIN hora");
+        expect(prompt).toContain("PAGO POR ADELANTADO");
+        expect(prompt).toContain("separando el\n  día");
+        expect(prompt).toContain("la reserva se libera");
+        expect(prompt).not.toContain("apartando el\n  horario");
+        expect(prompt).not.toContain("ese horario pudo tomarlo otro cliente");
         expect(prompt).toContain("Nunca ofrezcas, propongas ni confirmes una hora");
         // Lo demás del prompt sigue: catálogo y tienda.
         expect(prompt).toContain("Corte + barba");

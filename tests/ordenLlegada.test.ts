@@ -13,11 +13,13 @@ const getServiceMock = vi.fn();
 vi.mock("../src/db/repositories/services.js", () => ({ getServiceById: (...a: unknown[]) => getServiceMock(...a) }));
 const crearCitaMock = vi.fn();
 const reagendarMock = vi.fn();
+const aperturaMock = vi.fn();
 vi.mock("../src/db/repositories/citas.js", () => ({
   crearCita: (...a: unknown[]) => crearCitaMock(...a),
   reagendarCita: (...a: unknown[]) => reagendarMock(...a),
+  aperturaDelDia: (...a: unknown[]) => aperturaMock(...a),
 }));
-vi.mock("../src/db/repositories/clientes.js", () => ({ findOrCreateByPhone: vi.fn(), guardarEmailCliente: vi.fn() }));
+vi.mock("../src/db/repositories/clientes.js", () => ({ findOrCreateByPhone: async () => ({ id: "cli1" }), guardarEmailCliente: vi.fn() }));
 const dispMock = vi.fn();
 vi.mock("../src/lib/disponibilidadService.js", () => ({ consultarDisponibilidadReal: (...a: unknown[]) => dispMock(...a) }));
 
@@ -31,7 +33,7 @@ const ctx = { telefono: "51999999999", contactName: "X", conversacionId: "c1" } 
 beforeEach(() => {
   fila = { id: true, recordatorio_horas_antes: 1, orden_llegada: true, orden_llegada_mensaje: null };
   errorLectura = null;
-  [getServiceMock, crearCitaMock, reagendarMock, dispMock].forEach((m) => m.mockReset());
+  [getServiceMock, crearCitaMock, reagendarMock, dispMock, aperturaMock].forEach((m) => m.mockReset());
 });
 
 describe("getModoReserva", () => {
@@ -62,12 +64,25 @@ describe("herramientas del agente con el modo encendido", () => {
   it("consultar_disponibilidad no busca horarios y devuelve el error con qué decir", async () => {
     const r = (await consultarDisponibilidadTool.handler({ servicio_id: "corte", fecha_desde: "2026-12-01" }, ctx)) as Record<string, unknown>;
     expect(r).toMatchObject({ ok: false, error: "orden_de_llegada" });
-    expect(String(r.instrucciones_para_ti)).toContain("NO se separan horas");
+    expect(String(r.instrucciones_para_ti)).toContain("se reserva el DÍA");
     expect(dispMock).not.toHaveBeenCalled();
   });
-  it("agendar_cita NO crea la cita", async () => {
-    const r = await agendarCitaTool.handler({ servicio_id: "corte", fecha: "2026-12-01", hora: "11:00" }, ctx);
-    expect(r).toMatchObject({ ok: false, error: "orden_de_llegada" });
+  it("agendar_cita reserva el DÍA: con la apertura, sin hora, marcada por orden de llegada (ignora la hora que mande)", async () => {
+    getServiceMock.mockResolvedValue({ id: "corte", name: "Corte", price: "40", duration_minutes: 45 });
+    const apertura = new Date("2026-12-01T15:00:00Z");
+    aperturaMock.mockResolvedValue({ ok: true, inicioUtc: apertura, cierreUtc: new Date("2026-12-02T02:00:00Z") });
+    crearCitaMock.mockResolvedValue({ ok: true, cita: { id: "c9" } });
+    const r = (await agendarCitaTool.handler({ servicio_id: "corte", fecha: "2026-12-01", hora: "11:00" }, ctx)) as Record<string, unknown>;
+    expect(crearCitaMock).toHaveBeenCalledWith(expect.objectContaining({ inicioUtc: apertura, ordenLlegada: true }));
+    expect(r).toMatchObject({ ok: true, estado: "pendiente_pago" });
+    expect(String(r.hora)).toContain("orden de llegada");
+    expect(String(r.instrucciones_para_ti)).toContain("separando el DÍA");
+  });
+  it("agendar_cita en el día de descanso del barbero no reserva", async () => {
+    getServiceMock.mockResolvedValue({ id: "corte", name: "Corte", price: "40", duration_minutes: 45 });
+    aperturaMock.mockResolvedValue({ ok: false, reason: "descanso" });
+    const r = await agendarCitaTool.handler({ servicio_id: "corte", fecha: "2026-12-01", barbero: "Nilton" }, ctx);
+    expect(r).toMatchObject({ ok: false, error: "descanso" });
     expect(crearCitaMock).not.toHaveBeenCalled();
   });
   it("reagendar_cita NO mueve la cita", async () => {

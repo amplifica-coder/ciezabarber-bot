@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { AgentTool } from "./types.js";
 import { getServiceById } from "../../db/repositories/services.js";
 import { findOrCreateByPhone, guardarEmailCliente } from "../../db/repositories/clientes.js";
-import { crearCita } from "../../db/repositories/citas.js";
+import { crearCita, aperturaDelDia } from "../../db/repositories/citas.js";
+import { getModoReserva } from "../../db/repositories/configuracion.js";
 import { timeStringToUtcDate } from "../../lib/availability.js";
 import { calcularAdelanto, formatearMonto } from "../../lib/deposito.js";
 import {
@@ -12,7 +13,6 @@ import {
   DEPOSITO_EXPIRA_MINUTOS,
   MAX_ACOMPANANTES,
 } from "../../config/business.js";
-import { bloqueoOrdenLlegada } from "./ordenLlegada.js";
 
 const FECHA_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const HORA_REGEX = /^\d{2}:\d{2}$/;
@@ -20,7 +20,8 @@ const HORA_REGEX = /^\d{2}:\d{2}$/;
 const inputSchema = z.object({
   servicio_id: z.string(),
   fecha: z.string().regex(FECHA_REGEX, "Formato de fecha debe ser YYYY-MM-DD"),
-  hora: z.string().regex(HORA_REGEX, "Formato de hora debe ser HH:mm"),
+  // Sin hora en modo «orden de llegada»: se reserva el día.
+  hora: z.string().regex(HORA_REGEX, "Formato de hora debe ser HH:mm").optional(),
   nombre_cliente: z.string().optional(),
   correo_cliente: z.string().email().optional(),
   barbero: z.enum(BARBEROS).optional(),
@@ -41,25 +42,25 @@ export const agendarCitaTool: AgentTool<z.infer<typeof inputSchema>> = {
     "que lo mencione, para que quede registrado. notas es opcional: cualquier otro dato para el staff que no " +
     "encaje en los demás campos — el cliente nunca ve este texto, es interno. acompanantes: cuántas personas " +
     "vienen con el cliente sin reservar aparte (0 o 1). Solo se permite 1 acompañante por reserva: si el cliente " +
-    "dice que viene con más gente, NO agendes con ese número — explícale el límite primero.",
+    "dice que viene con más gente, NO agendes con ese número — explícale el límite primero. Si el negocio atiende " +
+    "por orden de llegada (te lo dice el prompt), NO mandes hora: se reserva solo el día.",
   inputSchema,
   jsonSchema: {
     type: "object",
     properties: {
       servicio_id: { type: "string" },
       fecha: { type: "string", description: "YYYY-MM-DD, debe venir de consultar_disponibilidad" },
-      hora: { type: "string", description: "HH:mm hora de Lima, debe venir de consultar_disponibilidad" },
+      hora: { type: "string", description: "HH:mm hora de Lima, debe venir de consultar_disponibilidad. Omítela en orden de llegada." },
       nombre_cliente: { type: "string", description: "Solo si no está ya disponible del contexto" },
       correo_cliente: { type: "string", description: "Opcional, solo si el cliente lo ofrece voluntariamente" },
       barbero: { type: "string", enum: [...BARBEROS], description: "Solo si el cliente pidió uno en particular" },
       notas: { type: "string", description: "Nota interna para el staff. El cliente no la ve." },
       acompanantes: { type: "integer", minimum: 0, description: "Personas que lo acompañan. Máximo 1." },
     },
-    required: ["servicio_id", "fecha", "hora"],
+    required: ["servicio_id", "fecha"],
   },
   handler: async (input, ctx) => {
-    const bloqueo = await bloqueoOrdenLlegada();
-    if (bloqueo) return bloqueo;
+    const modo = await getModoReserva();
 
     if ((input.acompanantes ?? 0) > MAX_ACOMPANANTES) {
       return {
@@ -81,7 +82,25 @@ export const agendarCitaTool: AgentTool<z.infer<typeof inputSchema>> = {
       await guardarEmailCliente(cliente.id, input.correo_cliente).catch(() => {});
     }
 
-    const inicioUtc = timeStringToUtcDate(input.fecha, input.hora, BUSINESS_TIMEZONE);
+    // Orden de llegada: la cita se guarda con la apertura del día y no aparta ninguna hora de la silla.
+    let inicioUtc: Date;
+    if (modo.ordenLlegada) {
+      const apertura = await aperturaDelDia(input.fecha, input.barbero ?? null);
+      if (!apertura.ok) {
+        return {
+          ok: false,
+          error: apertura.reason,
+          instrucciones_para_ti:
+            apertura.reason === "descanso"
+              ? `${input.barbero} descansa ese día. Ofrécele otro día u otro barbero.`
+              : "Ese día no se atiende o ya está por cerrar. Ofrécele otro día.",
+        };
+      }
+      inicioUtc = apertura.inicioUtc;
+    } else {
+      if (!input.hora) return { ok: false, error: "falta_hora", instrucciones_para_ti: "Consulta disponibilidad y pasa la hora." };
+      inicioUtc = timeStringToUtcDate(input.fecha, input.hora, BUSINESS_TIMEZONE);
+    }
     const finUtc = new Date(inicioUtc.getTime() + servicio.duration_minutes * 60_000);
 
     // El monto sale del precio del servicio que se está reservando — no es
@@ -103,6 +122,7 @@ export const agendarCitaTool: AgentTool<z.infer<typeof inputSchema>> = {
       depositoEsperado: adelanto,
       ...(notasFinales ? { notas: notasFinales } : {}),
       ...(input.barbero ? { barbero: input.barbero } : {}),
+      ...(modo.ordenLlegada ? { ordenLlegada: true } : {}),
     });
 
     if (!result.ok) {
@@ -114,7 +134,7 @@ export const agendarCitaTool: AgentTool<z.infer<typeof inputSchema>> = {
       cita_id: result.cita.id,
       servicio: servicio.name,
       fecha: input.fecha,
-      hora: input.hora,
+      hora: modo.ordenLlegada ? "por orden de llegada (sin hora fija, cualquier momento del horario de atención)" : input.hora,
       precio: `S/ ${servicio.price}`,
     };
 
@@ -131,7 +151,11 @@ export const agendarCitaTool: AgentTool<z.infer<typeof inputSchema>> = {
       yape: DEPOSITO_YAPE_NUMERO,
       minutos_para_pagar: DEPOSITO_EXPIRA_MINUTOS,
       instrucciones_para_ti:
-        `La cita NO está agendada todavía: le estás apartando el horario. En tu respuesta dile los tres datos ` +
+        (modo.ordenLlegada
+          ? `La reserva NO está confirmada todavía: le estás separando el DÍA (sin hora: se le atiende por orden de ` +
+            `llegada cuando venga ese día). `
+          : `La cita NO está agendada todavía: le estás apartando el horario. `) +
+        `En tu respuesta dile los tres datos ` +
         `en el mismo mensaje: que pague ${formatearMonto(adelanto)} (el servicio completo) por Yape al ` +
         `${DEPOSITO_YAPE_NUMERO}, que te mande la captura por acá, y que si en ${DEPOSITO_EXPIRA_MINUTOS} ` +
         `minutos no llega la constancia el horario se libera. No le digas que ya quedó agendada ni que está ` +

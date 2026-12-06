@@ -1,8 +1,8 @@
 import { getModoReserva } from "../../db/repositories/configuracion.js";
 
 /**
- * Si el negocio está en modo «orden de llegada», lo que devuelven las tools que fijan o buscan un horario: un error
- * que NO hace nada y le dice al agente qué responderle a la clienta. null = modo apagado, la tool sigue normal.
+ * Modo «orden de llegada» (Disponibilidad → interruptor): se reserva el DÍA, no la hora. Lo que devuelven las tools que
+ * buscan o mueven un horario: no hacen nada y le dicen al agente cómo seguir. null = modo apagado, la tool sigue normal.
  */
 export async function bloqueoOrdenLlegada(): Promise<Record<string, unknown> | null> {
   const modo = await getModoReserva();
@@ -10,10 +10,9 @@ export async function bloqueoOrdenLlegada(): Promise<Record<string, unknown> | n
   return {
     ok: false,
     error: "orden_de_llegada",
-    mensaje: modo.mensaje,
     instrucciones_para_ti:
-      "Ahora NO se separan horas: se atiende por orden de llegada. No ofrezcas ni inventes un horario ni digas que " +
-      "algo quedó agendado. Explícale a la clienta, con tus palabras y breve, esto: " +
-      modo.mensaje,
+      "Ahora no hay horas que ofrecer: se reserva el DÍA y se le atiende por orden de llegada (si llega y hay alguien, " +
+      "espera su turno). Pregúntale qué día quiere venir y usa agendar_cita con esa fecha, sin hora. Para cambiar de " +
+      "día una cita ya hecha, cancélala con cancelar_cita y agenda el día nuevo. Nunca ofrezcas ni confirmes una hora.",
   };
 }

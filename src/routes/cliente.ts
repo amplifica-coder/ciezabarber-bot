@@ -140,7 +140,7 @@ export async function clienteRoutes(app: FastifyInstance) {
       getClienteById(cita.cliente_id),
     ]);
     const nombre = fichaCliente?.nombre?.trim() || cliente.telefono;
-    const cuando = formatearFechaCita(cita.inicio_utc);
+    const cuando = formatearFechaCita(cita.inicio_utc, cita.orden_llegada === true);
     const lineas = [
       "❌ Cita cancelada por el cliente",
       servicio?.name ?? "Servicio",
