@@ -78,7 +78,7 @@ export async function adminRoutes(app: FastifyInstance) {
     const found = await getConversacionConCliente(conversacionId);
     if (!found) return reply.status(404).send({ error: "conversacion_no_encontrada" });
 
-    if (!(await isWindowOpenFor(found.telefono))) {
+    if (!(await isWindowOpenFor(found.telefono, { desdePanel: true }))) {
       if (found.conversacion.canal === "qr") {
         return reply.status(409).send({
           error: "whatsapp_qr_desconectado",
@@ -97,14 +97,14 @@ export async function adminRoutes(app: FastifyInstance) {
 
     let mensaje;
     if (texto) {
-      await enviarTextoLibre(found.telefono, texto);
+      await enviarTextoLibre(found.telefono, texto, { desdePanel: true });
       mensaje = await guardarMensaje({ conversacionId, rol: "humano", contenido: texto });
     } else {
       const plantilla = await getPlantillaById(plantillaId!);
       if (!plantilla) return reply.status(404).send({ error: "plantilla_no_encontrada" });
 
       const url = urlPublicaPlantilla(plantilla.storage_path);
-      await enviarMediaLibre({ telefono: found.telefono, tipo: plantilla.tipo, link: url, caption: plantilla.caption });
+      await enviarMediaLibre({ telefono: found.telefono, tipo: plantilla.tipo, link: url, caption: plantilla.caption }, { desdePanel: true });
       mensaje = await guardarMensaje({
         conversacionId,
         rol: "humano",

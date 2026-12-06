@@ -56,19 +56,32 @@ async function getEstadoEnvio(telefono: string): Promise<EstadoEnvio> {
  * ¿Se le puede escribir texto libre ahora y por dónde? Por QR no hay ventana de 24 h, pero el número tiene que estar
  * conectado; si no lo está, no se cae en silencio al número oficial (el cliente nunca le escribió ahí).
  */
-async function rutaDeEnvio(telefono: string): Promise<"api" | "qr" | null> {
+/**
+ * Por el número vinculado por QR solo salen RESPUESTAS: la del bot al mensaje que acaba de llegar (dentro de
+ * QR_VENTANA_RESPUESTA_MS) o lo que escribe una persona desde el panel. Nada automático ni masivo (recordatorios, avisos
+ * de adelanto, promociones): eso es lo que hace que WhatsApp bloquee un número no oficial. Esos avisos siguen por el
+ * número oficial, con plantilla si hace falta.
+ */
+export const QR_VENTANA_RESPUESTA_MS = 15 * 60_000;
+
+export type OpcionesEnvio = { desdePanel?: boolean };
+
+async function rutaDeEnvio(telefono: string, opciones: OpcionesEnvio = {}, ahora = Date.now()): Promise<"api" | "qr" | null> {
   const { lastInboundAt, canal } = await getEstadoEnvio(telefono);
-  if (canal === "qr") return puenteQr()?.conectado() ? "qr" : null;
+  if (canal === "qr") {
+    if (!puenteQr()?.conectado()) return null;
+    const esRespuesta = lastInboundAt !== null && ahora - lastInboundAt.getTime() < QR_VENTANA_RESPUESTA_MS;
+    return opciones.desdePanel || esRespuesta ? "qr" : null;
+  }
   return isWithin24hWindow(lastInboundAt) ? "api" : null;
 }
 
 /**
  * Texto libre por el número por el que escribió el cliente. Quien llama ya comprobó que se puede (isWindowOpenFor).
  */
-export async function enviarTextoLibre(telefono: string, body: string): Promise<void> {
-  const { canal } = await getEstadoEnvio(telefono);
+export async function enviarTextoLibre(telefono: string, body: string, opciones: OpcionesEnvio = {}): Promise<void> {
   const qr = puenteQr();
-  if (canal === "qr" && qr?.conectado()) {
+  if ((await rutaDeEnvio(telefono, opciones)) === "qr" && qr) {
     await qr.enviarTexto(telefono, body);
     return;
   }
@@ -76,15 +89,17 @@ export async function enviarTextoLibre(telefono: string, body: string): Promise<
 }
 
 /** Igual que enviarTextoLibre, para fotos, videos, audios y documentos. */
-export async function enviarMediaLibre(params: {
-  telefono: string;
-  tipo: TipoMediaWhatsApp;
-  link: string;
-  caption?: string | null;
-}): Promise<void> {
-  const { canal } = await getEstadoEnvio(params.telefono);
+export async function enviarMediaLibre(
+  params: {
+    telefono: string;
+    tipo: TipoMediaWhatsApp;
+    link: string;
+    caption?: string | null;
+  },
+  opciones: OpcionesEnvio = {},
+): Promise<void> {
   const qr = puenteQr();
-  if (canal === "qr" && qr?.conectado()) {
+  if ((await rutaDeEnvio(params.telefono, opciones)) === "qr" && qr) {
     await qr.enviarMedia({ para: params.telefono, tipo: params.tipo, link: params.link, caption: params.caption ?? null });
     return;
   }
@@ -142,8 +157,8 @@ export async function avisarStaff(params: {
 }
 
 /** ¿Se le puede escribir texto libre a este número ahora mismo? */
-export async function isWindowOpenFor(telefono: string): Promise<boolean> {
-  return (await rutaDeEnvio(telefono)) !== null;
+export async function isWindowOpenFor(telefono: string, opciones: OpcionesEnvio = {}): Promise<boolean> {
+  return (await rutaDeEnvio(telefono, opciones)) !== null;
 }
 
 /**

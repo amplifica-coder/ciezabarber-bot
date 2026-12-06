@@ -48,11 +48,26 @@ beforeEach(() => {
 });
 
 describe("envío según el número por el que escribió el cliente", () => {
-  it("canal qr: responde por el número vinculado, aunque hayan pasado más de 24 h", async () => {
-    filaConversacion = { ultimo_mensaje_at: hace(60 * 48), canal: "qr" };
+  it("canal qr: la respuesta al mensaje que acaba de llegar sale por el número vinculado", async () => {
+    filaConversacion = { ultimo_mensaje_at: hace(1), canal: "qr" };
     await sendTextIfWindowOpen("51987654321", "hola");
     expect(qrTexto).toHaveBeenCalledWith("51987654321", "hola");
     expect(sendTextMock).not.toHaveBeenCalled();
+  });
+
+  it("canal qr: nada automático pasado el rato de la respuesta (recordatorios, avisos) sale por el QR", async () => {
+    filaConversacion = { ultimo_mensaje_at: hace(60 * 5), canal: "qr" };
+    await sendTextIfWindowOpen("51987654321", "Recordatorio de tu cita");
+    expect(qrTexto).not.toHaveBeenCalled();
+    expect(sendTextMock).not.toHaveBeenCalled();
+    expect(await isWindowOpenFor("51987654321")).toBe(false);
+  });
+
+  it("canal qr: lo que escribe una persona desde el panel sí sale, aunque haya pasado tiempo", async () => {
+    filaConversacion = { ultimo_mensaje_at: hace(60 * 48), canal: "qr" };
+    expect(await isWindowOpenFor("51987654321", { desdePanel: true })).toBe(true);
+    await enviarTextoLibre("51987654321", "Hola, te escribe Cieza", { desdePanel: true });
+    expect(qrTexto).toHaveBeenCalledWith("51987654321", "Hola, te escribe Cieza");
   });
 
   it("canal qr con el número desconectado: no se cae al número oficial", async () => {
@@ -79,8 +94,8 @@ describe("envío según el número por el que escribió el cliente", () => {
     expect(qrTexto).not.toHaveBeenCalled();
   });
 
-  it("multimedia por QR", async () => {
-    filaConversacion = { ultimo_mensaje_at: hace(5), canal: "qr" };
+  it("multimedia por QR (respuesta)", async () => {
+    filaConversacion = { ultimo_mensaje_at: hace(2), canal: "qr" };
     const ok = await sendMediaIfWindowOpen({ telefono: "51987654321", tipo: "image", link: "https://x/y.jpg" });
     expect(ok).toBe(true);
     expect(qrMedia).toHaveBeenCalledWith(expect.objectContaining({ para: "51987654321", tipo: "image" }));
