@@ -41,6 +41,25 @@ export type EstadoPublicoQr = {
 };
 
 const log = logger.child({ modulo: "whatsapp-qr" });
+/**
+ * Texto legible para el panel. Los errores de Supabase son objetos planos (no Error): con String() salía «[object Object]».
+ */
+export function describirError(err: unknown): string {
+  const e = err as { code?: unknown; message?: unknown } | null;
+  const codigo = typeof e?.code === "string" ? e.code : null;
+  if (codigo === "42P01" || codigo === "PGRST205") {
+    return "Falta correr la migración 0034_whatsapp_qr.sql en Supabase: sin ella no se puede guardar el número vinculado.";
+  }
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  if (typeof e?.message === "string" && e.message) return e.message;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+}
+
 // Baileys es muy hablador: solo sus avisos y errores.
 const logBaileys = logger.child({ modulo: "baileys" });
 logBaileys.level = "warn";
@@ -167,7 +186,7 @@ class SesionQr {
     this.temporizadorReconexion = setTimeout(() => {
       this.temporizadorReconexion = null;
       this.conectar().catch((err: unknown) => {
-        this.ultimoError = err instanceof Error ? err.message : String(err);
+        this.ultimoError = describirError(err);
         log.error({ err }, "Falló la reconexión de WhatsApp por QR");
         if (this.deseaConexion && !this.sock) this.programarReconexion(60_000);
       });
@@ -298,7 +317,7 @@ class SesionQr {
       this.deseaConexion = false;
       this.sock = null;
       this.estado = "desconectado";
-      this.ultimoError = err instanceof Error ? err.message : String(err);
+      this.ultimoError = describirError(err);
       throw err;
     }
   }
@@ -331,7 +350,7 @@ class SesionQr {
         log.info("Falta la migración 0034 (whatsapp_qr_sesion): la conexión por QR queda apagada hasta correrla");
         return;
       }
-      this.ultimoError = err instanceof Error ? err.message : String(err);
+      this.ultimoError = describirError(err);
       log.error({ err }, "No se pudo arrancar WhatsApp por QR");
     }
   }
