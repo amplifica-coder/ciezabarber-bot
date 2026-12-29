@@ -11,7 +11,8 @@ import type { AgentContext } from "./tools/types.js";
 
 const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
 
-const MODEL = "claude-sonnet-5-5";
+// Haiku 5.5 desde el 29 dic 2026 (Renzo: bajar el gasto de la API; antes Sonnet 5.5).
+const MODEL = "claude-haiku-5-5";
 /**
  * Si la clave de Anthropic no tiene acceso al modelo principal (404 modelo no
  * encontrado, 403 sin permiso), se reintenta UNA vez con el anterior en vez de
@@ -25,7 +26,8 @@ export function esErrorDeAccesoAlModelo(err: unknown): boolean {
   return status === 404 || status === 403;
 }
 const MAX_TOOL_ITERATIONS = 5;
-const MAX_TOKENS = 1024;
+// Lo que piensa antes de responder también cuenta aquí: con 1024 la respuesta podía cortarse.
+const MAX_TOKENS = 4096;
 const BUDGET_NOTICE_THROTTLE_MS = 60 * 60_000;
 
 export const FALLBACK_MESSAGE =
