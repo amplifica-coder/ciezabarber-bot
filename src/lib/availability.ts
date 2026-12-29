@@ -32,7 +32,7 @@ export type AvailabilityParams = {
    */
   barbero?: string | null;
   /** Día de descanso de ese barbero (Date.getDay(), 0=domingo). */
-  diaDescanso?: number;
+  diaDescanso?: number | undefined;
 };
 
 export type AvailabilityResult =
@@ -149,7 +149,7 @@ export function getAvailableSlots(params: {
   now: Date;
   /** Ver isSlotAvailable: sin barbero se evalúa como una sola silla. */
   barbero?: string | null;
-  diaDescanso?: number;
+  diaDescanso?: number | undefined;
 }): SlotCandidate[] {
   const { fechaLocal, durationMinutes, timezone, stepMinutes, ...availabilityBase } = params;
 

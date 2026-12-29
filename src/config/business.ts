@@ -23,11 +23,11 @@ export const BOT_WHATSAPP_NUMERO = "51973298407";
 // barbero, hay que tocar los dos lados (no hay tabla `barberos` todavía).
 export const BARBEROS = ["Cieza", "Nilton", "Brayan"] as const;
 export type Barbero = (typeof BARBEROS)[number];
-export const BARBERO_DESCANSO: Record<Barbero, string> = {
-  Cieza: "miércoles",
-  Nilton: "martes",
-  Brayan: "lunes",
-};
+// Días de descanso por barbero. Desde el 29-12-2026 el dueño pidió que todos
+// trabajen de corrido, así que no hay ninguno. Para volver a ponerlos, basta con
+// llenar estos dos mapas (p. ej. Cieza: "miércoles" / Cieza: 3) y el mismo dato
+// en `descanso` de web/assets/booking.js.
+export const BARBERO_DESCANSO: Partial<Record<Barbero, string>> = {};
 
 /**
  * El mismo día de descanso, pero como número de Date.getDay() (0=domingo).
@@ -35,11 +35,14 @@ export const BARBERO_DESCANSO: Record<Barbero, string> = {
  * disponibilidad real por barbero — antes el descanso solo lo respetaba el
  * selector de fechas de la web, no el servidor.
  */
-export const BARBERO_DESCANSO_DIA: Record<Barbero, number> = {
-  Cieza: 3,
-  Nilton: 2,
-  Brayan: 1,
-};
+export const BARBERO_DESCANSO_DIA: Partial<Record<Barbero, number>> = {};
+
+/** Texto para los prompts: quién descansa qué día, o que todos trabajan a diario. */
+export function textoDescansos(): string {
+  const con = BARBEROS.filter((b) => BARBERO_DESCANSO[b]);
+  if (con.length === 0) return "Todos trabajan todos los días: ningún barbero tiene día de descanso.";
+  return `Descansan: ${con.map((b) => `${b} los ${BARBERO_DESCANSO[b]}`).join(", ")}.`;
+}
 
 // Para separar la cita se cobra el precio COMPLETO del servicio por Yape al
 // número del negocio. La cita queda en stand-by (ocupa el horario pero no

@@ -7,6 +7,7 @@ import {
   BUSINESS_TIMEZONE,
   BARBEROS,
   BARBERO_DESCANSO,
+  textoDescansos,
   DEPOSITO_YAPE_NUMERO,
   DEPOSITO_AVISO_MINUTOS,
   DEPOSITO_EXPIRA_MINUTOS,
@@ -148,7 +149,7 @@ atiende en el orden en que llega. Si al llegar hay otro cliente, espera su turno
 
 FLUJO PARA RESERVAR
 1. Identifica qué servicio quiere (usa consultar_servicios si no lo tienes claro).
-2. Pregúntale qué día quiere venir y si prefiere algún barbero (cada uno tiene su día de descanso).
+2. Pregúntale qué día quiere venir y si prefiere algún barbero.
 3. Confirma servicio y día con el cliente antes de reservar.
 4. Llama a agendar_cita con la fecha y SIN hora.
 5. Repite por escrito servicio, día, que es por orden de llegada dentro del horario de atención, la dirección y el
@@ -218,11 +219,15 @@ ${tienda}
   pásale el número de Yape y pídele la captura. No recalcules precios: usa los de la lista de arriba.
 
 BARBEROS
-${BARBEROS.map((b) => `  - ${b}: descansa los ${BARBERO_DESCANSO[b]}`).join("\n")}
-Si el cliente no menciona a nadie, no hace falta preguntar por defecto. Pero si pide un barbero en particular:
+${BARBEROS.map((b) => `  - ${b}`).join("\n")}
+${textoDescansos()}
+Si el cliente no menciona a nadie, no hace falta preguntar por defecto. Pero si pide un barbero en particular:${
+  BARBEROS.some((b) => BARBERO_DESCANSO[b])
+    ? `
 - Avísale con naturalidad si ese día cae justo en el descanso de ese barbero, y ofrécele otro día o que lo
-  atienda otro barbero — este dato no sale de ninguna tool, así que dilo como algo que sabes de memoria, no como
-  un resultado verificado.
+  atienda otro barbero.`
+    : ""
+}
 - Sea cual sea el caso, pásaselo a agendar_cita en el parámetro barbero (exactamente "Cieza", "Nilton" o
   "Brayan") para que quede registrado — si no lo haces, la preferencia se pierde y el staff no se entera.
 

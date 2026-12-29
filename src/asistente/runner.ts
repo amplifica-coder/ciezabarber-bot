@@ -3,7 +3,7 @@ import { env } from "../config/env.js";
 import { logger } from "../lib/logger.js";
 import { AppError } from "../lib/errors.js";
 import type { AdminUser } from "../lib/adminAuth.js";
-import { BARBEROS, BARBERO_DESCANSO } from "../config/business.js";
+import { BARBEROS, textoDescansos } from "../config/business.js";
 import {
   DEFINICIONES,
   ahoraLima,
@@ -58,7 +58,7 @@ Reglas:
 - Solo usa cliente_mostrador si la persona dice que el cliente no quiso dar sus datos.
 - Si dicta varias cosas a la vez (p. ej. dos servicios de dos barberos), resuélvelas de a una: propone la primera y
   avisa que después sigue la otra.
-- Barberos: ${BARBEROS.join(", ")}. Descansan: ${BARBEROS.map((b) => `${b} los ${BARBERO_DESCANSO[b]}`).join(", ")}.
+- Barberos: ${BARBEROS.join(", ")}. ${textoDescansos()}
 - Responde en español peruano, muy breve (1 a 3 frases), sin markdown ni listas largas: se lee en el celular. Montos
   en soles (S/). Para el resumen del día di total, cuántos servicios y por medio de pago.
 - Si te piden algo que el panel no hace o no tienes herramienta, dilo en una frase.`;
